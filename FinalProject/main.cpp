@@ -101,7 +101,7 @@ void playerMenu(PlayerBST& roster) {
                 cout << "\nInvalid choice. Try again.\n";
         }
 
-    } while (choice != 4);
+    } while (choice != 5);
 }
 
 // Game scheduling menu
