@@ -1,75 +1,113 @@
+// gameQueue.cpp - Queue implementation and game processing
 #include "gameQueue.h"
+
 #include <iostream>
+
+#include "input.h"
 
 using namespace std;
 
-void GameQueue::addGame(Game game) {
-    games.push(game);
-    cout << "\nGame added successfully!\n";
+GameQueue::GameQueue() {
+    head = nullptr;
+    tail = nullptr;
+    count = 0;
 }
 
-void GameQueue::displaySchedule() {
-    if (games.empty()) {
+GameQueue::~GameQueue() {
+    Game ignored;
+    while (dequeue(ignored)) {
+    }
+}
+
+// Add to the back of the line. O(1)
+void GameQueue::addGame(const Game& game) {
+    QueueNode* node = new QueueNode{game, nullptr};
+
+    if (tail == nullptr) {
+        head = node;
+    }
+    else {
+        tail->next = node;
+    }
+
+    tail = node;
+    count++;
+}
+
+// Remove from the front of the line. O(1)
+bool GameQueue::dequeue(Game& out) {
+    if (head == nullptr) {
+        return false;
+    }
+
+    QueueNode* node = head;
+    out = node->game;
+    head = node->next;
+
+    if (head == nullptr) {
+        tail = nullptr;
+    }
+
+    delete node;
+    count--;
+
+    return true;
+}
+
+bool GameQueue::isEmpty() const {
+    return head == nullptr;
+}
+
+int GameQueue::size() const {
+    return count;
+}
+
+// Walk the list without changing it. O(n)
+void GameQueue::displaySchedule() const {
+    if (head == nullptr) {
         cout << "\nNo upcoming games scheduled.\n";
         return;
     }
 
     cout << "\n========== GAME SCHEDULE ==========\n";
 
-    queue<Game> temp = games;
     int number = 1;
 
-    while (!temp.empty()) {
-        Game current = temp.front();
-
+    for (QueueNode* current = head; current != nullptr; current = current->next) {
         cout << "\nGame #" << number;
-        cout << "\nOpponent: " << current.opponent;
-        cout << "\nDate: " << current.date;
-        cout << "\nLocation: " << current.location;
+        cout << "\nOpponent: " << current->game.opponent;
+        cout << "\nDate: " << current->game.date;
+        cout << "\nLocation: " << current->game.location;
         cout << "\n-------------------------\n";
 
-        temp.pop();
         number++;
     }
 }
 
-bool GameQueue::processNextGame() {
-    if (games.empty()) {
-        cout << "\nNo games available to process.\n";
-        return false;
-    }
+void GameQueue::processNextGame(PlayerBST& players, UndoStack& undoStack) {
 
-    Game nextGame = games.front();
-
-    cout << "\nProcessing next game...";
-    cout << "\nOpponent: " << nextGame.opponent;
-    cout << "\nDate: " << nextGame.date;
-    cout << "\nLocation: " << nextGame.location << "\n";
-
-    games.pop();
-
-    return true;
-}
-
-void GameQueue::processNextGame(PlayerBST& players) {
-
-    if (games.empty()) {
+    if (head == nullptr) {
         cout << "No upcoming games to process.\n";
         return;
     }
 
-    Game currentGame = games.front();
-
-    cout << "\nProcessing game against "
-         << currentGame.opponent << "\n";
-
-    vector<Player> roster = players.getAllPlayers();
+    DynamicArray<Player> roster = players.getAllPlayers();
 
     if (roster.empty()) {
         cout << "Cannot process game. No players registered.\n";
         return;
     }
 
+    // Look at the next game without removing it yet.
+    Game currentGame = head->game;
+    currentGame.playerStats.clear();
+    currentGame.result = "";
+
+    cout << "\nProcessing game against "
+         << currentGame.opponent << "\n";
+
+    // Step 1: gather every answer first. Nothing is changed until all of the
+    // input is valid, so a mistake cannot leave half a game recorded.
     for (const Player& player : roster) {
 
         PlayerGameStats stats;
@@ -77,61 +115,59 @@ void GameQueue::processNextGame(PlayerBST& players) {
         stats.playerId = player.id;
         stats.playerName = player.name;
 
-        char played;
+        stats.played = readYesNo("\nDid " + player.name + " play? (y/n): ");
 
-        cout << "\nDid " << player.name << " play? (y/n): ";
-        cin >> played;
-
-        if (played == 'y' || played == 'Y') {
-
-            stats.played = true;
-
-            cout << "Points: ";
-            cin >> stats.points;
-
-            cout << "Rebounds: ";
-            cin >> stats.rebounds;
-
-            cout << "Assists: ";
-            cin >> stats.assists;
+        if (stats.played) {
+            stats.points = readInt("Points: ", 0, 200);
+            stats.rebounds = readInt("Rebounds: ", 0, 100);
+            stats.assists = readInt("Assists: ", 0, 100);
         }
-
         else {
-            stats.played = false;
-
-            stats.points = 0;
-            stats.rebounds = 0;
-            stats.assists = 0;
-
             cout << player.name << " recorded as DNP.\n";
         }
 
-        currentGame.playerStats.push_back(stats);
+        currentGame.playerStats.pushBack(stats);
     }
 
-    char won;
+    bool won = readYesNo("\nDid your team win? (y/n): ");
+    currentGame.result = won ? "WIN" : "LOSS";
 
-    do {
-        cout << "\nDid your team win? (y/n): ";
-        cin >> won;
+    // Step 2: add the game's numbers to each player's season totals and
+    // remember the old values so the whole game can be undone.
+    DynamicArray<StatChange> changes;
 
-        if (won != 'y' && won != 'Y' &&
-            won != 'n' && won != 'N') {
-            cout << "Invalid input. Please enter y or n.\n";
+    for (const PlayerGameStats& stats : currentGame.playerStats) {
+        Player previous;
+
+        if (!players.addStats(stats.playerId, stats.points,
+                              stats.rebounds, stats.assists, previous)) {
+            continue;
         }
 
-    } while (won != 'y' && won != 'Y' &&
-            won != 'n' && won != 'N');
+        StatChange change;
 
-    if (won == 'y' || won == 'Y') {
-        currentGame.result = "WIN";
-    } else {
-        currentGame.result = "LOSS";
+        change.playerId = stats.playerId;
+        change.oldPoints = previous.points;
+        change.oldRebounds = previous.rebounds;
+        change.oldAssists = previous.assists;
+        change.newPoints = previous.points + stats.points;
+        change.newRebounds = previous.rebounds + stats.rebounds;
+        change.newAssists = previous.assists + stats.assists;
+        change.fromGame = true;
+
+        changes.pushBack(change);
     }
 
-    completedGames.push_back(currentGame);
+    for (StatChange& change : changes) {
+        change.groupSize = changes.size();
+        undoStack.pushChange(change);
+    }
 
-    games.pop();
+    // Step 3: move the game from the schedule to the completed list.
+    completedGames.pushBack(currentGame);
+
+    Game removed;
+    dequeue(removed);
 
     cout << "\nGame successfully processed!\n";
     cout << "Final statistical summary:\n";
@@ -141,7 +177,6 @@ void GameQueue::processNextGame(PlayerBST& players) {
     int totalAssists = 0;
 
     for (const PlayerGameStats& stats : currentGame.playerStats) {
-
         totalPoints += stats.points;
         totalRebounds += stats.rebounds;
         totalAssists += stats.assists;
@@ -150,6 +185,29 @@ void GameQueue::processNextGame(PlayerBST& players) {
     cout << "Team Points: " << totalPoints << endl;
     cout << "Team Rebounds: " << totalRebounds << endl;
     cout << "Team Assists: " << totalAssists << endl;
+}
+
+// Put the newest finished game back at the front of the queue. O(1)
+bool GameQueue::undoLastCompletedGame() {
+    if (completedGames.empty()) {
+        return false;
+    }
+
+    Game game = completedGames.back();
+    completedGames.popBack();
+
+    game.playerStats.clear();
+    game.result = "";
+
+    QueueNode* node = new QueueNode{game, head};
+    head = node;
+
+    if (tail == nullptr) {
+        tail = node;
+    }
+
+    count++;
+    return true;
 }
 
 void GameQueue::displayCompletedGames() const {
@@ -212,24 +270,21 @@ void GameQueue::displayCompletedGames() const {
     }
 }
 
-vector<Game> GameQueue::getAllGames() {
-    vector<Game> result;
-    queue<Game> temp = games;
+// Copy of the upcoming games in queue order. O(n)
+DynamicArray<Game> GameQueue::getAllGames() const {
+    DynamicArray<Game> result;
 
-    while (!temp.empty()) {
-        result.push_back(temp.front());
-        temp.pop();
+    for (QueueNode* current = head; current != nullptr; current = current->next) {
+        result.pushBack(current->game);
     }
 
     return result;
 }
 
-
-vector<Game> GameQueue::getCompletedGames() const {
+const DynamicArray<Game>& GameQueue::getCompletedGames() const {
     return completedGames;
 }
 
 void GameQueue::addCompletedGame(const Game& game) {
-    completedGames.push_back(game);
+    completedGames.pushBack(game);
 }
-

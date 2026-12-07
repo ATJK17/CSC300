@@ -1,42 +1,24 @@
+// main.cpp - HoopsManager menus
+
+// Data structures (all implemented by us, no std containers):
+//   PlayerBST   (players.*)    roster keyed by player ID
+//   MaxHeap     (maxHeap.*)    player rankings
+//   GameQueue   (gameQueue.*)  upcoming games, first in first out
+//   UndoStack   (undoStack.*)  recent stat changes, last in first out
 #include <iostream>
 #include <string>
-#include <limits>
 
 #include "players.h"
 #include "maxHeap.h"
 #include "gameQueue.h"
 #include "undoStack.h"
 #include "fileManager.h"
+#include "input.h"
 
 using namespace std;
 
-// Read an integer safely
-int readInt(string prompt) {
-    int value;
-
-    while (true) {
-        cout << prompt;
-
-        if (cin >> value) {
-            cin.ignore(numeric_limits<streamsize>::max(), '\n');
-            return value;
-        }
-
-        cout << "\nPlease enter a valid number.\n";
-        cin.clear();
-        cin.ignore(numeric_limits<streamsize>::max(), '\n');
-    }
-}
-
-// Read a complete line of text
-string readText(string prompt) {
-    string value;
-
-    cout << prompt;
-    getline(cin, value);
-
-    return value;
-}
+const int MAX_ID = 99999;
+const int MAX_TOTAL = 100000;
 
 // Player management menu
 void playerMenu(PlayerBST& roster) {
@@ -50,13 +32,13 @@ void playerMenu(PlayerBST& roster) {
         cout << "4. Delete Player\n";
         cout << "5. Return to Main Menu\n";
 
-        choice = readInt("\nEnter your choice: ");
+        choice = readInt("\nEnter your choice: ", 1, 5);
 
         switch (choice) {
             case 1: {
                 Player newPlayer;
 
-                newPlayer.id = readInt("\nEnter Player ID/Jersey Number: ");
+                newPlayer.id = readInt("\nEnter Player ID/Jersey Number: ", 1, MAX_ID);
                 newPlayer.name = readText("Enter Player Name: ");
                 newPlayer.position = readText("Enter Player Position (PG/SG/SF/PF/C): ");
 
@@ -75,13 +57,13 @@ void playerMenu(PlayerBST& roster) {
                 break;
 
             case 3: {
-                int id = readInt("\nEnter Player ID to search: ");
+                int id = readInt("\nEnter Player ID to search: ", 1, MAX_ID);
                 roster.searchPlayer(id);
                 break;
             }
-            
+
             case 4: {
-                int id = readInt("\nEnter Player ID to delete: ");
+                int id = readInt("\nEnter Player ID to delete: ", 1, MAX_ID);
 
                 if (roster.deletePlayer(id)) {
                     cout << "\nPlayer deleted successfully!\n";
@@ -96,16 +78,13 @@ void playerMenu(PlayerBST& roster) {
             case 5:
                 cout << "\nReturning to main menu\n";
                 break;
-
-            default:
-                cout << "\nInvalid choice. Try again.\n";
         }
 
     } while (choice != 5);
 }
 
 // Game scheduling menu
-void gameMenu(GameQueue& schedule, PlayerBST& roster) {
+void gameMenu(GameQueue& schedule, PlayerBST& roster, UndoStack& undoStack) {
     int choice;
 
     do {
@@ -116,7 +95,7 @@ void gameMenu(GameQueue& schedule, PlayerBST& roster) {
         cout << "4. View Completed Games\n";
         cout << "5. Return to Main Menu\n";
 
-        choice = readInt("\nEnter your choice: ");
+        choice = readInt("\nEnter your choice: ", 1, 5);
 
         switch (choice) {
             case 1: {
@@ -127,6 +106,7 @@ void gameMenu(GameQueue& schedule, PlayerBST& roster) {
                 game.location = readText("Enter Location (Home/Away): ");
 
                 schedule.addGame(game);
+                cout << "\nGame added successfully!\n";
                 break;
             }
 
@@ -135,7 +115,7 @@ void gameMenu(GameQueue& schedule, PlayerBST& roster) {
                 break;
 
             case 3:
-                schedule.processNextGame(roster);
+                schedule.processNextGame(roster, undoStack);
                 break;
 
             case 4:
@@ -145,17 +125,14 @@ void gameMenu(GameQueue& schedule, PlayerBST& roster) {
             case 5:
                 cout << "\nReturning to main menu\n";
                 break;
-
-            default:
-                cout << "\nInvalid choice. Try again.\n";
         }
 
     } while (choice != 5);
 }
 
-// Update a player's statistics and record the change
+// Replace a player's totals and record the change so it can be undone
 void updatePlayerStats(PlayerBST& roster, UndoStack& undoStack) {
-    int id = readInt("\nEnter Player ID/Jersey Number: ");
+    int id = readInt("\nEnter Player ID/Jersey Number: ", 1, MAX_ID);
 
     Player currentPlayer;
 
@@ -166,9 +143,9 @@ void updatePlayerStats(PlayerBST& roster, UndoStack& undoStack) {
 
     cout << "\nUpdating statistics for " << currentPlayer.name << "\n";
 
-    int points = readInt("Enter new points: ");
-    int rebounds = readInt("Enter new rebounds: ");
-    int assists = readInt("Enter new assists: ");
+    int points = readInt("Enter new points: ", 0, MAX_TOTAL);
+    int rebounds = readInt("Enter new rebounds: ", 0, MAX_TOTAL);
+    int assists = readInt("Enter new assists: ", 0, MAX_TOTAL);
 
     Player previous;
 
@@ -191,8 +168,20 @@ void updatePlayerStats(PlayerBST& roster, UndoStack& undoStack) {
     }
 }
 
-// Undo the most recent statistics update
-void undoLastChange(PlayerBST& roster, UndoStack& undoStack) {
+// Put one player's stats back to what they were before a change
+bool restoreChange(PlayerBST& roster, const StatChange& change) {
+    Player previous;
+
+    previous.points = change.oldPoints;
+    previous.rebounds = change.oldRebounds;
+    previous.assists = change.oldAssists;
+
+    return roster.restoreStats(change.playerId, previous);
+}
+
+// Undo the most recent change. A processed game is undone as a whole:
+// every player's totals are restored and the game returns to the schedule.
+void undoLastChange(PlayerBST& roster, GameQueue& schedule, UndoStack& undoStack) {
     StatChange change;
 
     if (!undoStack.undoChange(change)) {
@@ -200,18 +189,55 @@ void undoLastChange(PlayerBST& roster, UndoStack& undoStack) {
         return;
     }
 
-    Player previous;
+    bool allRestored = restoreChange(roster, change);
 
-    previous.points = change.oldPoints;
-    previous.rebounds = change.oldRebounds;
-    previous.assists = change.oldAssists;
+    // Entries from the same game sit together on the stack.
+    for (int i = 1; i < change.groupSize; i++) {
+        StatChange next;
 
-    if (roster.restoreStats(change.playerId, previous)) {
+        if (!undoStack.undoChange(next)) {
+            break;
+        }
+
+        if (!restoreChange(roster, next)) {
+            allRestored = false;
+        }
+    }
+
+    if (change.fromGame) {
+        schedule.undoLastCompletedGame();
+        cout << "\nLast game undone: player totals restored and the game "
+             << "is back at the front of the schedule.\n";
+    }
+    else if (allRestored) {
         cout << "\nLast statistics update successfully undone!\n";
     }
-    else {
-        cout << "\nCould not find the player to restore.\n";
+
+    if (!allRestored) {
+        cout << "Note: a player from this change no longer exists, so "
+             << "that player's stats could not be restored.\n";
     }
+}
+
+void showRankings(PlayerBST& roster) {
+    cout << "\nRank players by:\n";
+    cout << "1. Points\n";
+    cout << "2. Rebounds\n";
+    cout << "3. Assists\n";
+
+    int choice = readInt("\nEnter your choice: ", 1, 3);
+
+    // The heap is rebuilt from the BST each time because heap keys can't be
+    // updated in place. Building it costs O(n log n).
+    MaxHeap rankings(static_cast<RankCategory>(choice - 1));
+
+    DynamicArray<Player> players = roster.getAllPlayers();
+
+    for (const Player& player : players) {
+        rankings.insert(player);
+    }
+
+    rankings.displayRankings();
 }
 
 int main() {
@@ -236,10 +262,10 @@ int main() {
         cout << "\n4. Manage Game Schedule";
         cout << "\n5. Undo Last Change";
         cout << "\n6. Save Data";
-        cout << "\n7. Exit";
+        cout << "\n7. BST Performance Demo";
+        cout << "\n8. Exit";
 
-
-        choice = readInt("\n\nEnter your choice: ");
+        choice = readInt("\n\nEnter your choice: ", 1, 8);
 
         switch (choice) {
             case 1:
@@ -250,25 +276,16 @@ int main() {
                 updatePlayerStats(roster, undoStack);
                 break;
 
-            case 3: {
-                vector<Player> players = roster.getAllPlayers();
-
-                MaxHeap rankings;
-
-                for (const Player& player : players) {
-                    rankings.insert(player);
-                }
-
-                rankings.displayRankings();
+            case 3:
+                showRankings(roster);
                 break;
-            }
 
             case 4:
-                gameMenu(schedule, roster);
+                gameMenu(schedule, roster, undoStack);
                 break;
 
             case 5:
-                undoLastChange(roster, undoStack);
+                undoLastChange(roster, schedule, undoStack);
                 break;
 
             case 6:
@@ -276,15 +293,16 @@ int main() {
                 break;
 
             case 7:
+                runBstBenchmark();
+                break;
+
+            case 8:
                 saveData(roster, schedule);
                 cout << "\nThank you for using HoopsManager!\n";
                 break;
-
-            default:
-                cout << "\nInvalid choice. Please try again.\n";
         }
 
-    } while (choice != 7);
+    } while (choice != 8);
 
     return 0;
 }

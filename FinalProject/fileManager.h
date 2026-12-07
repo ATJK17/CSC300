@@ -1,3 +1,5 @@
+// fileManager.h
+// Saves and loads players, upcoming games, and completed games.
 #ifndef FILEMANAGER_H
 #define FILEMANAGER_H
 

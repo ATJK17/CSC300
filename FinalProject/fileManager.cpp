@@ -1,9 +1,13 @@
-
+// fileManager.cpp - Text file saving and loading
 #include "fileManager.h"
+
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <vector>
+#include <random>
+#include <utility>
+
+#include "dynamicArray.h"
 
 using namespace std;
 
@@ -19,7 +23,7 @@ bool saveData(PlayerBST& roster, GameQueue& schedule) {
     }
 
     // Save players
-    vector<Player> players = roster.getAllPlayers();
+    DynamicArray<Player> players = roster.getAllPlayers();
 
     for (const Player& player : players) {
         playerFile << player.id << " "
@@ -31,7 +35,7 @@ bool saveData(PlayerBST& roster, GameQueue& schedule) {
     }
 
     // Save upcoming games
-    vector<Game> games = schedule.getAllGames();
+    DynamicArray<Game> games = schedule.getAllGames();
 
     for (const Game& game : games) {
         gameFile << quoted(game.opponent) << " "
@@ -40,7 +44,7 @@ bool saveData(PlayerBST& roster, GameQueue& schedule) {
     }
 
     // Save completed games
-    vector<Game> completedGames = schedule.getCompletedGames();
+    const DynamicArray<Game>& completedGames = schedule.getCompletedGames();
 
     for (const Game& game : completedGames) {
 
@@ -73,6 +77,7 @@ void loadData(PlayerBST& roster, GameQueue& schedule) {
 
     // Load players
     if (playerFile) {
+        DynamicArray<Player> loaded;
         Player player;
 
         while (playerFile >> player.id
@@ -81,7 +86,21 @@ void loadData(PlayerBST& roster, GameQueue& schedule) {
                           >> player.points
                           >> player.rebounds
                           >> player.assists) {
-            roster.insert(player);
+            loaded.pushBack(player);
+        }
+
+        // The file is saved in sorted ID order. Inserting sorted data would
+        // turn the BST into a linked list (O(n) operations), so shuffle first
+        // (Fisher-Yates, O(n)).
+        mt19937 rng(random_device{}());
+
+        for (int i = loaded.size() - 1; i > 0; i--) {
+            uniform_int_distribution<int> pick(0, i);
+            swap(loaded[i], loaded[pick(rng)]);
+        }
+
+        for (const Player& p : loaded) {
+            roster.insert(p);
         }
     }
 
@@ -124,7 +143,7 @@ void loadData(PlayerBST& roster, GameQueue& schedule) {
                     return;
                 }
 
-                game.playerStats.push_back(stats);
+                game.playerStats.pushBack(stats);
             }
 
             schedule.addCompletedGame(game);
